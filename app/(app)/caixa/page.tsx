@@ -24,13 +24,16 @@ export default function CaixaPagina() {
 }
 
 function PainelCaixa() {
-  const { caixa, terminal, recarregar } = useLoja();
+  const { caixa, terminal, funcionarios, recarregar } = useLoja();
   const { eu } = useSessao();
   const dono = eu?.papel === "dono";
   const avisar = useAviso();
   const [resumo, setResumo] = useState<ResumoCaixa | null>(null);
   const [movs, setMovs] = useState<Movimento[]>([]);
   const [historico, setHistorico] = useState<Caixa[] | null>(null);
+  const [responsavel, setResponsavel] = useState("");
+  const ativos = funcionarios.filter((f) => f.ativo).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  const selecaoValida = ativos.some((f) => f.id === responsavel);
   const [valorAbrir, setValorAbrir] = useState("");
   const [mov, setMov] = useState<null | "sangria" | "suprimento">(null);
   const [fechar, setFechar] = useState(false);
@@ -64,11 +67,17 @@ function PainelCaixa() {
         <div className="cartao max-w-md space-y-3">
           <h2 className="text-lg font-bold">Abrir caixa</h2>
           <p className="text-sm text-muted">Conte o dinheiro da gaveta do Caixa {terminal} e informe o valor inicial.</p>
+          <label className="block text-sm">Funcionário responsável pelo caixa
+            <select required className="campo mt-1" value={selecaoValida ? responsavel : ""} onChange={(e) => setResponsavel(e.target.value)}>
+              <option value="">Selecione o funcionário</option>
+              {ativos.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+            </select>
+          </label>
           <input className="campo text-xl" inputMode="decimal" placeholder="R$ 0,00" value={valorAbrir} onChange={(e) => setValorAbrir(e.target.value)} aria-label="Valor inicial" />
-          <BotaoAcao className="btn-principal w-full py-3" acao={async () => {
+          <BotaoAcao disabled={!selecaoValida} className="btn-principal w-full py-3" acao={async () => {
             const v = lerValor(valorAbrir);
             if (!Number.isFinite(v) || v < 0) throw new Error("Valor inválido.");
-            await rpc("abrir_caixa", { p_valor: v, p_terminal: terminal });
+            await rpc("abrir_caixa", { p_valor: v, p_terminal: terminal, p_responsavel: responsavel });
             setValorAbrir("");
             await recarregar();
             avisar("Caixa aberto.");
@@ -86,7 +95,7 @@ function PainelCaixa() {
         <button className="btn-secundario" onClick={() => setMov("sangria")}>− Sangria</button>
         <button className="btn-principal" onClick={() => setFechar(true)}>Fechar caixa</button>
       </>}>Caixa {terminal} aberto</Titulo>
-      <p className="-mt-3 text-sm text-muted">Aberto por {caixa.aberto_por_nome} em {dataHora(caixa.aberto_em)}{dono ? ` com ${brl(caixa.valor_abertura)}` : ""}.</p>
+      <p className="-mt-3 text-sm text-muted">{caixa.responsavel_nome && <>Responsável pelo caixa: <strong>{caixa.responsavel_nome}</strong>. </>}Aberto por {caixa.aberto_por_nome} em {dataHora(caixa.aberto_em)}{dono ? ` com ${brl(caixa.valor_abertura)}` : ""}.</p>
 
       {!dono && (
         <div className="cartao text-sm text-muted">
@@ -216,11 +225,12 @@ function Historico({ lista, podeReabrir, aoReabrir }: { lista: Caixa[] | null; p
       <h2 className="mb-2 font-bold">Caixas fechados</h2>
       {!lista ? <p className="text-sm text-muted">Carregando…</p> : !lista.length ? <Vazio>Nenhum caixa fechado ainda.</Vazio> : (
         <table className="tabela">
-          <thead><tr><th>Abertura</th><th>Fechamento</th><th>Quem fechou</th><th className="text-right">Esperado</th><th className="text-right">Contado</th><th className="text-right">Diferença</th><th /></tr></thead>
+          <thead><tr><th>Abertura</th><th>Responsável</th><th>Fechamento</th><th>Quem fechou</th><th className="text-right">Esperado</th><th className="text-right">Contado</th><th className="text-right">Diferença</th><th /></tr></thead>
           <tbody>
             {lista.map((c) => (
               <tr key={c.id}>
                 <td>{dataHora(c.aberto_em)}</td>
+                <td>{c.responsavel_nome ?? "—"}</td>
                 <td>{dataHora(c.fechado_em)}</td>
                 <td>{c.fechado_por_nome}</td>
                 <td className="text-right">{c.valor_esperado != null ? brl(c.valor_esperado) : "—"}</td>

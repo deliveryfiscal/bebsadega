@@ -55,6 +55,7 @@ export type Caixa = {
   status: "aberto" | "fechado";
   aberto_em: string;
   aberto_por_nome: string;
+  responsavel_nome: string | null;
   valor_abertura: number;
   fechado_em: string | null;
   fechado_por_nome: string | null;

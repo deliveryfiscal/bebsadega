@@ -69,10 +69,15 @@ test("pagamento diferente do total é recusado", async () => {
   assert.match(r.error?.message || "", /Pagamentos/);
 });
 
-test("atendente: sem desconto, sem cancelar, sem mexer em produto/estoque/relatório/equipe", async () => {
+test("atendente: aplica desconto, sem cancelar, sem mexer em produto/estoque/relatório/equipe", async () => {
   const v = venda([{ produto_id: p1.id, nome: p1.nome, quantidade: 1, preco_unitario: Number(p1.preco) }], { desconto: 0.5 });
   v.pagamentos[0].valor = Math.round((Number(p1.preco) - 0.5) * 100) / 100;
-  assert.match((await atendente.rpc("finalizar_venda", { p: v })).error?.message || "", /desconto/i);
+  const resultado = await atendente.rpc("finalizar_venda", { p: v });
+  assert.ifError(resultado.error);
+  const { data: registrada, error } = await dono.from("vendas").select("desconto,total").eq("id", v.id).single();
+  assert.ifError(error);
+  assert.equal(Number(registrada.desconto), 0.5);
+  assert.equal(Number(registrada.total), v.pagamentos[0].valor);
   const { data: qualquer } = await dono.from("vendas").select("id").limit(1).single();
   for (const [fn, args] of [
     ["cancelar_venda", { p_id: qualquer.id, p_motivo: "teste" }],

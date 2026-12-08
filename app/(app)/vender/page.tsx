@@ -84,7 +84,9 @@ export default function Vender() {
   }, [produtoPorId, dono]);
 
   const subtotal = useMemo(() => centavos(itens.reduce((s, i) => s + centavos(i.quantidade * i.preco_unitario), 0)), [itens]);
-  const valorDesconto = eu?.papel === "dono" ? Math.min(Math.max(lerValor(desconto) || 0, 0), subtotal) : 0;
+  const descontoDigitado = lerValor(desconto);
+  const descontoValido = descontoDigitado >= 0 && descontoDigitado <= subtotal;
+  const valorDesconto = descontoValido ? descontoDigitado : 0;
   const total = centavos(subtotal - valorDesconto);
   const qtdItens = itens.reduce((s, i) => s + i.quantidade, 0);
   const podeCobrar = itens.length > 0 && !!caixa && !itens.some((i) => i.quantidade <= 0);
@@ -233,12 +235,6 @@ export default function Vender() {
         })}
       </div>
       <div className="mt-3 space-y-2 border-t border-line pt-3">
-        {eu?.papel === "dono" && itens.length > 0 && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink p-2 text-sm">
-            <label htmlFor="desconto-venda" className="font-semibold">Desconto da venda</label>
-            <input id="desconto-venda" className="campo w-32 py-1.5 text-right" inputMode="decimal" placeholder="R$ 0,00" value={desconto} onChange={(e) => setDesconto(e.target.value)} />
-          </div>
-        )}
         <div className="flex items-end justify-between">
           <span className="text-muted">Total</span>
           <span className="text-4xl font-black tabular-nums" data-testid="total">{brl(total)}</span>
@@ -315,7 +311,7 @@ export default function Vender() {
 
       <VincularCodigo codigo={desconhecido} aoFechar={() => { setDesconhecido(null); focarBusca(); }}
         aoVincular={(p, q) => { adicionar(p, q); setDesconhecido(null); focarBusca(); }} />
-      <Pagamento aberta={!!caixaPagamento} total={total} aoFechar={() => { setCaixaPagamento(null); focarBusca(); }} aoConcluir={concluir} />
+      <Pagamento aberta={!!caixaPagamento} total={total} subtotal={subtotal} desconto={desconto} descontoValido={descontoValido} aoDesconto={setDesconto} aoFechar={() => { setCaixaPagamento(null); focarBusca(); }} aoConcluir={concluir} />
       <VendaConfirmada venda={confirmada} aoFechar={fecharConfirmacao} />
     </div>
   );
@@ -418,8 +414,9 @@ function VincularCodigo({ codigo, aoFechar, aoVincular }: { codigo: string | nul
   );
 }
 
-function Pagamento({ aberta, total, aoFechar, aoConcluir }: {
-  aberta: boolean; total: number; aoFechar: () => void;
+function Pagamento({ aberta, total, subtotal, desconto, descontoValido, aoDesconto, aoFechar, aoConcluir }: {
+  aberta: boolean; total: number; subtotal: number; desconto: string; descontoValido: boolean;
+  aoDesconto: (valor: string) => void; aoFechar: () => void;
   aoConcluir: (p: { forma: FormaPagamento; valor: number }[], troco: number) => Promise<void>;
 }) {
   const [forma, setForma] = useState<FormaPagamento | null>(null);
@@ -450,6 +447,7 @@ function Pagamento({ aberta, total, aoFechar, aoConcluir }: {
   const falta = centavos(total - somaLinhas);
 
   async function confirmar(pagamentos: { forma: FormaPagamento; valor: number }[], trocoFinal: number) {
+    if (!descontoValido || ocupado) return;
     setErro(null);
     setOcupado(true);
     try { await aoConcluir(pagamentos, trocoFinal); } catch (e) { setErro(e instanceof Error ? e.message : String(e)); } finally { setOcupado(false); }
@@ -463,6 +461,15 @@ function Pagamento({ aberta, total, aoFechar, aoConcluir }: {
 
   return (
     <Janela titulo={`Cobrar ${brl(total)}`} aberta={aberta} aoFechar={aoFechar}>
+      <div className="mb-4 rounded-xl border border-line bg-ink p-3">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="desconto-venda" className="font-semibold">Desconto da venda</label>
+          <input id="desconto-venda" className="campo w-32 text-right" inputMode="decimal" placeholder="R$ 0,00"
+            value={desconto} disabled={ocupado} aria-invalid={!descontoValido} onChange={(e) => aoDesconto(e.target.value)} />
+        </div>
+        <p className="mt-1 text-sm text-muted">Subtotal {brl(subtotal)}</p>
+        {!descontoValido && <p role="alert" className="mt-1 text-sm text-red-300">Informe um desconto entre R$ 0,00 e {brl(subtotal)}.</p>}
+      </div>
       {!dividir ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2">
@@ -482,7 +489,7 @@ function Pagamento({ aberta, total, aoFechar, aoConcluir }: {
             </div>
           )}
           {erro && <p className="rounded-lg bg-red-600/20 p-2 text-sm text-red-300">{erro}</p>}
-          <button className="btn-verde w-full py-4 text-xl" disabled={!forma || ocupado} onClick={confirmarSimples} data-testid="confirmar-pagamento">
+          <button className="btn-verde w-full py-4 text-xl" disabled={!forma || ocupado || !descontoValido} onClick={confirmarSimples} data-testid="confirmar-pagamento">
             {ocupado ? "Salvando…" : "Confirmar venda"}
           </button>
           <button className="w-full text-sm text-muted underline" onClick={() => setDividir(true)}>Dividir em mais de uma forma</button>
@@ -505,7 +512,7 @@ function Pagamento({ aberta, total, aoFechar, aoConcluir }: {
             {Math.abs(falta) < 0.01 ? "Valores conferem" : falta > 0 ? `Falta ${brl(falta)}` : `Passou ${brl(-falta)}`}
           </div>
           {erro && <p className="rounded-lg bg-red-600/20 p-2 text-sm text-red-300">{erro}</p>}
-          <button className="btn-verde w-full py-4 text-xl" disabled={Math.abs(falta) >= 0.01 || ocupado}
+          <button className="btn-verde w-full py-4 text-xl" disabled={Math.abs(falta) >= 0.01 || ocupado || !descontoValido}
             onClick={() => confirmar(linhas.map((l) => ({ forma: l.forma, valor: lerValor(l.valor) || 0 })).filter((l) => l.valor > 0), 0)}>
             {ocupado ? "Salvando…" : "Confirmar venda"}
           </button>

@@ -234,9 +234,9 @@ export default function Vender() {
       </div>
       <div className="mt-3 space-y-2 border-t border-line pt-3">
         {eu?.papel === "dono" && itens.length > 0 && (
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Desconto</span>
-            <input className="campo w-32 py-1.5 text-right" inputMode="decimal" placeholder="R$ 0,00" value={desconto} onChange={(e) => setDesconto(e.target.value)} />
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink p-2 text-sm">
+            <label htmlFor="desconto-venda" className="font-semibold">Desconto da venda</label>
+            <input id="desconto-venda" className="campo w-32 py-1.5 text-right" inputMode="decimal" placeholder="R$ 0,00" value={desconto} onChange={(e) => setDesconto(e.target.value)} />
           </div>
         )}
         <div className="flex items-end justify-between">

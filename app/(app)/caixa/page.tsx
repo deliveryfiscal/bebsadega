@@ -133,7 +133,9 @@ function PainelCaixa() {
                   <td>{m.descricao}</td>
                   <td>{m.criado_por_nome}</td>
                   <td className={`text-right font-semibold ${m.tipo === "sangria" ? "text-red-300" : "text-lime"}`}>{m.tipo === "sangria" ? "−" : "+"}{brl(m.valor)}</td>
-                  <td className="text-right">{!m.cancelado && (
+                  <td className="space-x-3 text-right">
+                    <ImprimirMovimento movimento={m} terminal={terminal} />
+                    {!m.cancelado && (
                     <BotaoAcao className="text-xs text-muted underline hover:text-red-400" acao={async () => {
                       if (!confirm(`Cancelar ${m.tipo === "sangria" ? "a sangria" : "o suprimento"} de ${brl(m.valor)}?`)) return;
                       await rpc("cancelar_movimento_caixa", { p_id: m.id });
@@ -218,11 +220,13 @@ function FecharJanela({ caixaId, aberta, cego, esperado, aoFechar, aoConcluir }:
 }
 
 function Historico({ lista, podeReabrir, aoReabrir }: { lista: Caixa[] | null; podeReabrir?: boolean; aoReabrir?: () => Promise<void> }) {
+  const [detalhe, setDetalhe] = useState<{ caixa: Caixa; resumo: ResumoCaixa; movimentos: Movimento[] } | null>(null);
   const [resumos, setResumos] = useState<Record<string, ResumoCaixa>>({});
   const avisar = useAviso();
   return (
     <div className="cartao overflow-x-auto">
       <h2 className="mb-2 font-bold">Caixas fechados</h2>
+      <p className="mb-3 text-sm text-muted">Abra os detalhes do turno para consultar e imprimir sangrias, suprimentos e fechamento.</p>
       {!lista ? <p className="text-sm text-muted">Carregando…</p> : !lista.length ? <Vazio>Nenhum caixa fechado ainda.</Vazio> : (
         <table className="tabela">
           <thead><tr><th>Abertura</th><th>Responsável</th><th>Fechamento</th><th>Quem fechou</th><th className="text-right">Esperado</th><th className="text-right">Contado</th><th className="text-right">Diferença</th><th /></tr></thead>
@@ -243,6 +247,14 @@ function Historico({ lista, podeReabrir, aoReabrir }: { lista: Caixa[] | null; p
                       setResumos((x) => ({ ...x, [c.id]: r }));
                     }}>ver vendas</button>
                   )}
+                  <BotaoAcao className="ml-3 underline hover:text-white" acao={async () => {
+                    const [resumo, movimentos] = await Promise.all([
+                      rpc<ResumoCaixa>("resumo_caixa", { p_caixa: c.id }),
+                      supabase().from("caixa_movimentos").select("*").eq("caixa_id", c.id).order("criado_em", { ascending: false }),
+                    ]);
+                    if (movimentos.error) throw movimentos.error;
+                    setDetalhe({ caixa: c, resumo, movimentos: (movimentos.data as Movimento[]) || [] });
+                  }}>Ver detalhes e imprimir</BotaoAcao>
                   {podeReabrir && c.id === lista[0]?.id && (
                     <BotaoAcao className="ml-3 underline hover:text-white" acao={async () => {
                       if (!confirm("Reabrir este caixa? As vendas voltam a entrar nele até ser fechado de novo.")) return;
@@ -257,6 +269,78 @@ function Historico({ lista, podeReabrir, aoReabrir }: { lista: Caixa[] | null; p
           </tbody>
         </table>
       )}
+      {detalhe && <Janela titulo={`Fechamento · Caixa ${detalhe.caixa.terminal}`} aberta aoFechar={() => setDetalhe(null)} largura="max-w-2xl">
+        <div className="space-y-3">
+          <p className="text-sm text-muted">{dataHora(detalhe.caixa.aberto_em)} a {dataHora(detalhe.caixa.fechado_em)}</p>
+          <p>Dinheiro contado: <strong>{brl(detalhe.caixa.valor_contado)}</strong> · Sangrias: <strong>{brl(detalhe.resumo.sangrias)}</strong></p>
+          <button className="btn-principal" onClick={() => {
+            const { caixa, resumo, movimentos } = detalhe;
+            const abriu = imprimirComprovante(`Fechamento · Caixa ${caixa.terminal}`, [
+              `Abertura: ${dataHora(caixa.aberto_em)} · ${caixa.responsavel_nome || caixa.aberto_por_nome}`,
+              `Fechamento: ${dataHora(caixa.fechado_em)} · ${caixa.fechado_por_nome || ""}`,
+              `Vendas: ${resumo.vendas} · ${brl(resumo.total_vendas)}`,
+              `Dinheiro esperado: ${brl(caixa.valor_esperado ?? resumo.dinheiro_esperado)}`,
+              `Dinheiro contado: ${brl(caixa.valor_contado)}`,
+              `Diferença: ${brl(caixa.diferenca)}`,
+              `Sangrias: ${brl(resumo.sangrias)} · Suprimentos: ${brl(resumo.suprimentos)}`,
+              "",
+              ...movimentos.flatMap(linhasMovimento),
+            ]);
+            if (!abriu) avisar("Permita pop-ups para abrir a impressão.", "erro");
+          }}>Imprimir fechamento</button>
+          <h3 className="font-bold">Sangrias e suprimentos</h3>
+          {!detalhe.movimentos.length && <Vazio>Nenhuma movimentação neste caixa.</Vazio>}
+          {detalhe.movimentos.map((m) => (
+            <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2">
+              <div className={m.cancelado ? "opacity-60" : ""}>{linhasMovimento(m).map((linha) => <div className="text-sm" key={linha}>{linha}</div>)}</div>
+              <ImprimirMovimento movimento={m} terminal={detalhe.caixa.terminal} />
+            </div>
+          ))}
+        </div>
+      </Janela>}
     </div>
   );
+}
+
+
+function linhasMovimento(m: Movimento) {
+  const tipo = m.tipo === "sangria" ? "Sangria" : "Suprimento";
+  return [
+    `${dataHora(m.criado_em)} · ${tipo} · ${brl(m.valor)}${m.cancelado ? " · Cancelado" : ""}`,
+    [m.descricao, m.criado_por_nome].filter(Boolean).join(" · "),
+  ].filter(Boolean);
+}
+
+function ImprimirMovimento({ movimento, terminal }: { movimento: Movimento; terminal: number }) {
+  const avisar = useAviso();
+  return <button className="text-xs underline hover:text-white" onClick={() => {
+    const titulo = movimento.tipo === "sangria" ? "Comprovante de sangria" : "Comprovante de suprimento";
+    if (!imprimirComprovante(titulo, [`Caixa ${terminal}`, ...linhasMovimento(movimento)])) {
+      avisar("Permita pop-ups para abrir a impressão.", "erro");
+    }
+  }}>Imprimir</button>;
+}
+
+function imprimirComprovante(titulo: string, linhas: string[]) {
+  const janela = window.open("", "_blank", "popup,width=520,height=680");
+  if (!janela) return false;
+  janela.opener = null;
+  const doc = janela.document;
+  doc.documentElement.lang = "pt-BR";
+  doc.title = titulo;
+  doc.body.style.cssText = "font: 12px system-ui, sans-serif; color: black; padding: 8px; overflow-wrap: anywhere";
+  const marca = doc.createElement("strong");
+  marca.textContent = "Bebs Adega";
+  const cabecalho = doc.createElement("h1");
+  cabecalho.style.fontSize = "16px";
+  cabecalho.textContent = titulo;
+  doc.body.append(marca, cabecalho);
+  for (const linha of linhas) {
+    const paragrafo = doc.createElement("p");
+    paragrafo.textContent = linha;
+    doc.body.append(paragrafo);
+  }
+  janela.focus();
+  janela.print();
+  return true;
 }
